@@ -11,6 +11,16 @@ permissions:
   contents: read
 
 jobs:
+  print-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s printcore
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+      - run: go test -C agent -race ./cmd/label-agent
+
   lint-test:
     name: lint-test (${{ matrix.service }})
     runs-on: ubuntu-latest

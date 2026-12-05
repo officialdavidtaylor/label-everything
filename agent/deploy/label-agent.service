@@ -1,0 +1,23 @@
+[Unit]
+Description=Label Everything print agent
+After=network-online.target cups.service
+Wants=network-online.target
+
+[Service]
+User=label-agent
+Group=label-agent
+EnvironmentFile=/etc/label-agent/agent.env
+Environment=LC_ALL=C
+StateDirectory=label-agent
+StateDirectoryMode=0700
+ExecStart=/usr/local/lib/label-everything/label-agent
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

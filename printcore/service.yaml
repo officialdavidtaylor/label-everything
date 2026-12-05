@@ -1,0 +1,54 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: label-core-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: label-core
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: label-core}
+  template:
+    metadata:
+      labels:
+        app: label-core
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: core
+          image: python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
+          command: [python, -B, -u, /app/server.py]
+          env:
+            - {name: LABEL_DATABASE, value: /data/jobs.sqlite}
+            - {name: LABEL_CREDENTIALS, value: /credentials/printers.json}
+            - {name: TZ, value: UTC}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {cpu: 500m, memory: 128Mi}}
+          volumeMounts:
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: credentials, mountPath: /credentials, readOnly: true}
+      volumes:
+        - {name: code, configMap: {name: label-core-source}}
+        - {name: data, persistentVolumeClaim: {claimName: label-core-data}}
+        - {name: credentials, secret: {secretName: label-core-credentials}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: label-core
+spec:
+  selector: {app: label-core}
+  ports: [{name: http, port: 8080, targetPort: http}]

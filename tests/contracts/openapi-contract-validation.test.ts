@@ -28,6 +28,11 @@ type OpenApiSpec = {
 };
 
 const fileDir = path.dirname(fileURLToPath(import.meta.url));
+it('validates the central print core contract used by Siri and printer agents', async () => {
+  const core = await SwaggerParser.validate(path.resolve(fileDir, '../../contracts/print-core.openapi.yaml'));
+  expect(core.paths?.['/api/v1/print-leftover-label']?.post?.responses).toHaveProperty('202');
+  expect(core.paths?.['/v1/agent/claim']?.post?.responses).toHaveProperty('204');
+});
 const openApiPath = path.resolve(fileDir, '../../contracts/openapi.yaml');
 const policyDocPath = path.resolve(fileDir, '../../docs/openapi-versioning-policy.md');
 

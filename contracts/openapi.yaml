@@ -1,4 +1,5 @@
 openapi: 3.0.3
+x-siri-print-core-contract: ./print-core.openapi.yaml
 info:
   title: Leftover Label Printer API
   version: 0.1.0

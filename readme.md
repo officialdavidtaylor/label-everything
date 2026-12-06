@@ -1,4 +1,6 @@
-# `leftover-label-printer`
+# Label Everything
+
+The Siri-first homelab release uses a central persistent print queue and an HTTPS-to-CUPS agent on each printer. The kitchen Shortcut and independent PDF preparers share the same delivery service. [Deployment and Shortcut setup](docs/siri-deployment.md)
 
 > **Inspiration:**
 >
@@ -6,7 +8,7 @@
 >
 > Now I'm fully informed of the age of the food I inevitably throw away anyways. :)
 
-## How it works
+## MQTT web application
 
 ```mermaid
 flowchart LR

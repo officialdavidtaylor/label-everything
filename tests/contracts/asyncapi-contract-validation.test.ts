@@ -13,10 +13,12 @@ describe('asyncapi-contract-validation', () => {
     const specText = fs.readFileSync(asyncApiPath, 'utf8');
 
     expect(specText).toContain('asyncapi: 2.6.0');
-    expect(specText).toContain('version: 0.3.0');
+    expect(specText).toContain('version: 0.4.0');
     expect(specText).toContain('printers/{id}/jobs:');
     expect(specText).toContain('printers/{id}/status:');
     expect(specText).toContain('qos: 1');
+    expect(specText).toContain('label-everything/v1/printers/{id}/ready:');
+    expect(specText).toContain('mqtt: {qos: 1, retain: true}');
   });
 
   it('requires command/outcome payload fields and outcome enums', () => {

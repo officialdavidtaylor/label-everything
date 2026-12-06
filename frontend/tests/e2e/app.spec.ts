@@ -8,6 +8,8 @@ const authSession = {
   name: 'Kitchen Operator',
 };
 
+test.use({ timezoneId: 'America/Los_Angeles' });
+
 test('moves from marketing to login and protects the creator route', async ({ page }) => {
   await page.goto('/');
   await page.getByTestId('marketing-login-cta').click();
@@ -19,6 +21,8 @@ test('moves from marketing to login and protects the creator route', async ({ pa
 
 test('submits a label, shows a toast link, and polls the status page to a terminal state', async ({ page }) => {
   let statusReads = 0;
+
+  await page.clock.setFixedTime(new Date('2026-03-19T03:00:00Z'));
 
   await page.addInitScript(
     ({ key, value }) => {
@@ -43,7 +47,7 @@ test('submits a label, shows a toast link, and polls the status page to a termin
       templateVersion: 'v1',
       payload: {
         itemName: 'Chicken soup',
-        datePrepared: '2026-03-18',
+        datePrepared: '2026-03-16',
       },
     });
 
@@ -92,11 +96,14 @@ test('submits a label, shows a toast link, and polls the status page to a termin
   });
 
   await page.goto('/app/print/new');
+  const dateInput = page.getByTestId('date-prepared-input');
+  await expect(dateInput).toHaveValue('2026-03-18');
   await page.getByTestId('item-name-input').fill('Chicken soup');
-  await page.getByTestId('date-prepared-input').fill('2026-03-18');
+  await dateInput.fill('2026-03-16');
   await page.getByTestId('submit-print-button').click();
 
   await expect(page.getByTestId('submission-toast')).toBeVisible();
+  await expect(dateInput).toHaveValue('2026-03-18');
   await page.getByTestId('toast-status-link').click();
 
   await expect(page.getByTestId('job-status-title')).toContainText('job-123');

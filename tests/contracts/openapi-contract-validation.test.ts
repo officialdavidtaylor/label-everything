@@ -30,7 +30,19 @@ type OpenApiSpec = {
 const fileDir = path.dirname(fileURLToPath(import.meta.url));
 it('validates the central print core contract used by Siri and printer agents', async () => {
   const core = await SwaggerParser.validate(path.resolve(fileDir, '../../contracts/print-core.openapi.yaml'));
-  expect(core.paths?.['/api/v1/print-leftover-label']?.post?.responses).toHaveProperty('202');
+  const submit = core.paths?.['/api/v1/print-leftover-label']?.post;
+  expect(submit?.responses).toHaveProperty('202');
+  expect(submit?.responses).toHaveProperty('400');
+  expect(submit?.requestBody).toMatchObject({
+    content: {
+      'application/json': {
+        schema: {
+          required: ['labelText'],
+          properties: { date: { type: 'string', format: 'date' } },
+        },
+      },
+    },
+  });
   expect(core.paths?.['/v1/agent/claim']?.post?.responses).toHaveProperty('204');
 });
 const openApiPath = path.resolve(fileDir, '../../contracts/openapi.yaml');
@@ -46,7 +58,7 @@ describe('openapi-contract-validation', () => {
     const spec = await loadValidatedSpec();
 
     expect(spec.openapi).toBe('3.0.3');
-    expect(spec.info.version).toBe('0.1.0');
+    expect(spec.info.version).toBe('0.2.0');
   });
 
   it('defines MVP operations and expected response status contracts', async () => {

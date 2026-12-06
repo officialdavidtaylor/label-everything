@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   renderPdfTemplate,
@@ -54,6 +54,22 @@ describe('pdf-renderer', () => {
 
     const goldenPdf = fs.readFileSync(goldenPdfPath);
     expect(Buffer.from(rendered.pdfBytes)).toEqual(goldenPdf);
+  });
+
+  it('uses the current local calendar day when the preparation date is omitted', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 6, 23, 30));
+      const rendered = renderPdfTemplate({
+        templateId: 'label-default',
+        templateVersion: 'v1',
+        payload: { itemName: 'Chili' },
+      });
+
+      expect(Buffer.from(rendered.pdfBytes).toString('utf8')).toContain('(prepared: 2026-12-06) Tj');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rejects unknown template references', () => {

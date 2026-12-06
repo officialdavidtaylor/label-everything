@@ -4,10 +4,12 @@ Use the central service’s private HTTPS origin in place of `https://labels.exa
 
 ## Connect a Shortcut
 
-Use **Get Contents of URL** with `POST https://labels.example.test/api/v1/print-leftover-label`. Set the Authorization header to `Bearer <submission token>`. Use the JSON request body below. The service uses the household date when it accepts the request.
+Before the print request, add **Ask for Input** with input type **Date** and the prompt “What date should go on the label?” Select the **Current Date** variable as the default answer. Add **Format Date**, using the answer from the date prompt as its input. Use the custom format `yyyy-MM-dd` with the device’s time zone and no time component.
+
+Use **Get Contents of URL** with `POST https://labels.example.test/api/v1/print-leftover-label`. Set the Authorization header to `Bearer <submission token>`. Add a text field named `date` to the JSON request body and set its value to **Formatted Date**. Clients that omit `date` use the current day in the service’s configured time zone.
 
 ```json
-{"labelText":"Chicken soup","quantity":1,"dateDescriptor":"made:"}
+{"labelText":"Chicken soup","quantity":1,"dateDescriptor":"made:","date":"2026-12-06"}
 ```
 
 A successful request returns HTTP 202 with a job ID and its current state. A Shortcut can say “Label queued” immediately or fetch `GET /v1/jobs/{id}` with the same credential. Use a stable `Idempotency-Key` when retrying a request. The status includes the confirmed copy count and CUPS job IDs. `printed` means CUPS confirmed output for every requested copy. A roll inspection can verify the physical output.

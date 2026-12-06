@@ -2,7 +2,7 @@ openapi: 3.0.3
 x-siri-print-core-contract: ./print-core.openapi.yaml
 info:
   title: Leftover Label Printer API
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Initial contract for print job submission and job status retrieval.
     Versioning policy uses semantic versioning (semver).
@@ -185,6 +185,9 @@ components:
         payload:
           type: object
           additionalProperties: true
+          description: |
+            Template-specific fields. For label-default@v1, datePrepared is optional and takes a
+            calendar date in YYYY-MM-DD. The renderer uses the current day in the service time zone when omitted.
     PrintJobAcceptedResponse:
       type: object
       required:

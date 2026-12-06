@@ -1,34 +1,80 @@
-# Siri printing
+# Deploy Label Everything
 
-Use the central service’s private HTTPS origin in place of `https://labels.example.test`. The kitchen CM4 subscribes to its own job-ready topic. The notification contains a job ID. One authenticated HTTPS request claims that job and returns its PDF and copy count. The agent reports the result after CUPS completes. Print jobs survive an offline Pi and server restarts.
+Use your label service's existing HTTPS origin in place of
+`https://labels.example.test`. The iPhone PWA opens at
+`https://labels.example.test/app`. The same origin serves both the Shortcut and
+the printer-agent API.
 
 ## Connect a Shortcut
 
-Before the print request, add **Ask for Input** with input type **Date** and the prompt “What date should go on the label?” Select the **Current Date** variable as the default answer. Add **Format Date**, using the answer from the date prompt as its input. Use the custom format `yyyy-MM-dd` with the device’s time zone and no time component.
+To prompt for the date, add **Ask for Input** of type **Date** with **Current Date**
+as the default. Format the result as `yyyy-MM-dd` in the device's time zone.
 
-Use **Get Contents of URL** with `POST https://labels.example.test/api/v1/print-leftover-label`. Set the Authorization header to `Bearer <submission token>`. Add a text field named `date` to the JSON request body and set its value to **Formatted Date**. Clients that omit `date` use the current day in the service’s configured time zone.
+Use **Get Contents of URL** with `POST https://labels.example.test/api/v1/print-leftover-label`.
+Set the Authorization header to `Bearer <submission token>` and send JSON:
 
 ```json
 {"labelText":"Chicken soup","quantity":1,"dateDescriptor":"made:","date":"2026-12-06"}
 ```
 
-A successful request returns HTTP 202 with a job ID and its current state. A Shortcut can say “Label queued” immediately or fetch `GET /v1/jobs/{id}` with the same credential. Use a stable `Idempotency-Key` when retrying a request. The status includes the confirmed copy count and CUPS job IDs. `printed` means CUPS confirmed output for every requested copy. A roll inspection can verify the physical output.
+Omitting `date` uses today in the service's configured time zone. A 202 response
+includes the job ID and state. Fetch `GET /v1/jobs/{id}` with the same credential
+to check the result. Use the same `Idempotency-Key` to retry the same request.
+`printed` means the agent confirmed output through CUPS. The status also carries
+the confirmed copy count and CUPS job IDs when reported by the agent.
 
-## Connect a different preparer
+A different preparer can submit a printer-sized PDF to `POST /v1/documents`
+as `application/pdf` with the submission token, a stable `Idempotency-Key`,
+and optional `X-Copies`. [HTTP contract](../contracts/openapi.yaml)
 
-Render a PDF sized for the assigned printer and POST it as `application/pdf` to `/v1/documents` with a submitter token, a stable `Idempotency-Key`, and an optional `X-Copies` header. The core assigns the printer from the credential. To onboard a second household, give the preparer and agent separate credentials scoped to its printer ID and provide a private network path to the central HTTPS listener. The first deployment serves the kitchen LAN. [HTTP contract](../contracts/print-core.openapi.yaml)
+## Deploy the API and PWA
 
-## Deploy the core
+CI publishes `label-everything-core` and `label-everything-pwa` to the repository's
+GHCR namespace after checks pass on `main`. Use matching commit tags or digests
+in the site overlay. Configure an image pull secret if the packages are private.
 
-The Flux application source pins a commit from this repository and builds the `printcore/` Kustomization. The pod uses a digest-pinned Python runtime and a persistent SQLite volume. The site repository supplies the namespace, ingress, TLS, LAN DNS, time zone, and Flux registration. Run `kubectl kustomize printcore` to inspect the release.
+The site can point Flux at this repository's `printcore/` Kustomization. It keeps
+the existing `label-core` service on port 8080. The TypeScript core reads the
+SQLite PVC and proxies `/app/` to the separate Nginx container on port 8081.
+Nginx serves `frontend/dist`. The site repository supplies the namespace, DNS,
+ingress, TLS and Flux registration. Allow `/app` and `/app/` through the existing
+HTTPS ingress along with the API paths. For an API-only deployment, omit the PWA
+container and `LABEL_PWA_UPSTREAM`; a site ingress can also route the app directly
+to an independently deployed static server on the same origin.
 
-For MQTT, put the dependency from `printcore/requirements.txt` on the runtime Python path. The site deployment can mount the hash-verified wheel and add its full path to `PYTHONPATH`. The Dockerfile installs the same dependency when building a standalone image. Set `LABEL_MQTT_HOST`, `LABEL_MQTT_PORT` (default 1883), `LABEL_MQTT_USER`, and `LABEL_MQTT_PASSWORD_FILE`. Use a cluster-private connection restricted to the broker. Grant the publisher write access to `label-everything/v1/printers/+/ready`. The broker delivers the retained head when a printer subscribes. The core rebuilds retained hints from SQLite on reconnect. [MQTT contract](../contracts/asyncapi.yaml)
+### Upgrade an existing installation
 
-The `label-core-credentials` Secret contains `printers.json`, a list of objects with `printer`, `role` (`submit` or `agent`) and the lowercase SHA-256 digest of a random bearer token. Give the original token only to its caller. Apply the secret through the site’s secret-management workflow. Roll the deployment after changing credentials. The queue stores PDFs until it records a terminal outcome. Preserve the SQLite volume and use SQLite’s online backup API for a consistent backup. Restore with the deployment stopped. Restoring an older queue requires reconciliation with agent journals and CUPS history before resuming printing.
+Preserve the `label-core-data` claim, `/data/jobs.sqlite`, the credential secret,
+and all agent journals. Take a consistent SQLite backup before upgrading. Update
+the Flux source and remove any site overrides for the previous source ConfigMap,
+startup command, MQTT wheel, or runtime. Keep the environment settings for
+credentials, broker access and time zone. The migration uses the existing job
+tables and idempotency data. Keep one writer deployment with the `Recreate`
+strategy. Verify `/healthz`, load `/app/`, and print one identifiable test label
+through the PWA. Compare the confirmed count, CUPS ID and physical output.
+
+The `label-core-credentials` Secret supplies `printers.json`, an array of entries
+containing `printer`, `role` (`submit` or `agent`), and `sha256` (lowercase SHA-256
+of a randomly generated bearer token). An original submission token is given to
+the Shortcut or entered in the PWA's Settings. Assign a separate agent token.
+Roll the deployment when credentials change.
+
+Configure `LABEL_MQTT_HOST`, `LABEL_MQTT_PORT` (default 1883), `LABEL_MQTT_USER`
+and `LABEL_MQTT_PASSWORD_FILE` for the existing cluster-private broker. Grant the
+core publish access to `label-everything/v1/printers/+/ready`. Each agent subscribes
+only to its own topic. SQLite remains the queue of record and the core rebuilds
+retained hints on reconnect. [MQTT contract](../contracts/asyncapi.yaml)
 
 ## Deploy the agent
 
-Build a native binary with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -C agent -o /tmp/label-agent ./cmd/label-agent`. The Pi requires `lp`, `ipptool`, the CUPS `get-job-attributes.test` file, and a configured Dymo queue. Install the binary at `/usr/local/lib/label-everything/label-agent` and the [systemd unit](../agent/deploy/label-agent.service) at `/etc/systemd/system/label-agent.service`. Create the `label-agent` system user and group. Put the agent token in a service-readable mode-0640 file owned by root and group `label-agent`. Configure `/etc/label-agent/agent.env` with:
+Build for Raspberry Pi with
+`CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -C agent -o /tmp/label-agent ./cmd/label-agent`.
+The Pi requires `lp`, `ipptool`, the CUPS `get-job-attributes.test` file, and a
+configured Dymo queue. Install the binary at
+`/usr/local/lib/label-everything/label-agent` and the
+[systemd unit](../agent/deploy/label-agent.service) at
+`/etc/systemd/system/label-agent.service`. Create the `label-agent` system user
+and group. Configure `/etc/label-agent/agent.env`:
 
 ```sh
 LABEL_SERVER=https://labels.example.test
@@ -41,12 +87,15 @@ LABEL_MQTT_USER=label-kitchen-dymo
 LABEL_MQTT_PASSWORD_FILE=/etc/label-agent/mqtt-password
 ```
 
-Store the MQTT password in a root-owned, mode-0640 file readable by the agent group. Give each agent read access to its own `label-everything/v1/printers/<printer ID>/ready` topic. Run `systemctl daemon-reload` and `systemctl enable --now label-agent`. Verify the subscription in `journalctl -u label-agent` and the job status endpoint.
+Give the agent readable, mode-0640 token and broker password files owned by root
+and group `label-agent`. Run `systemctl daemon-reload` and
+`systemctl enable --now label-agent`. Check the subscription with
+`journalctl -u label-agent`.
 
-The agent submits each copy as a separate one-copy CUPS job. It checkpoints the document and copy progress under `/var/lib/label-agent`, so it can resume between copies. Preserve that directory across upgrades. If a submission was interrupted before its CUPS ID was saved or CUPS can't confirm output, the agent reports `uncertain` with the confirmed count so far. Inspect the CUPS title `label-<job ID>-copy-<number>` before manually issuing another copy.
+Preserve the agent journal under `/var/lib/label-agent`. CUPS receives a separate
+job for each copy. If an outcome is uncertain, inspect the CUPS title
+`label-<job ID>-copy-<number>` and the roll before sending another copy.
 
-For rollback, stop the pull agent, keep its state and the server volume, and point the kitchen Shortcut at the legacy service. Queued jobs resume when their original agent reconnects.
-
-## Verify changes
-
-Run `python3 -m unittest discover -s printcore`, `go test -C agent -race ./cmd/label-agent` (or `cd agent && go test -race ./cmd/label-agent`), and validate the OpenAPI document. Use one identifiable label and one idempotency key for a hardware acceptance run. Check server state, the CUPS ID, and the physical label.
+For rollback, stop the new core before running the previous server against the
+same PVC. Keep agent journals. Restoring an older SQLite backup requires
+reconciling its active jobs with the agents and CUPS before resuming printing.

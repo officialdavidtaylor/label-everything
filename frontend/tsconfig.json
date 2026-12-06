@@ -1,27 +1,15 @@
 {
   "compilerOptions": {
     "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "jsx": "react-jsx",
     "strict": true,
-    "allowSyntheticDefaultImports": true,
-    "esModuleInterop": true,
     "skipLibCheck": true,
-    "noEmit": true,
-    "resolveJsonModule": true,
-    "lib": ["DOM", "DOM.Iterable", "ES2022"],
-    "types": ["node", "vite/client", "vitest/globals"],
-    "baseUrl": "."
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "types": ["vite/client", "node"]
   },
-  "include": [
-    "app/**/*.ts",
-    "app/**/*.tsx",
-    "tests/**/*.ts",
-    "tests/**/*.tsx",
-    "vite.config.ts",
-    "vitest.config.ts",
-    "playwright.config.ts",
-    "react-router.config.ts"
-  ]
+  "include": ["src", "tests", "vite.config.ts", "playwright.config.ts"]
 }

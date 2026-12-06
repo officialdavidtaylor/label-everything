@@ -1,44 +1,23 @@
 # Architecture
 
-## Components
+```mermaid
+flowchart LR
+    Shortcut["Siri Shortcut"] -->|HTTPS submission and status| Core["TypeScript print core"]
+    iPhone["iPhone or browser"] -->|"/app" and HTTPS API| Core
+    Core -->|"Proxy /app/ requests"| Static["Nginx serving Vite dist"]
+    Core -->|"Persist jobs and outcomes"| DB[("SQLite PVC")]
+    Core -->|"Publish retained queue head"| Broker["MQTT broker"]
+    Broker -->|"Job ID notification"| Agent["Go pull agent"]
+    Agent -->|"HTTPS claim and outcome"| Core
+    Agent -->|"Submit and verify each copy"| CUPS["CUPS and label printer"]
+```
 
-1. Frontend: React static PWA.
-2. Backend: Node API and workers for job orchestration + PDF rendering.
-3. Data store: MongoDB for jobs, events, printers, templates.
-4. Object storage: S3-compatible private bucket for rendered PDFs.
-5. Broker: self-hosted EMQX for device command and status messaging.
-6. Edge agent: containerized Go service on Raspberry Pi with CUPS `lp`.
+The API and static PWA build and deploy independently. The API can proxy static
+requests on the same HTTPS origin. The Vite app calls the same Shortcut and job
+status routes as other clients.
 
-## Data Flow
-
-1. User submits `POST /v1/print-jobs` from PWA.
-2. Backend validates auth, payload, and target printer.
-3. Backend writes job + initial event to MongoDB.
-4. Backend renders PDF and uploads to object storage.
-5. Backend publishes MQTT command on `printers/{id}/jobs`.
-6. Edge agent receives command, downloads PDF, and calls `lp`.
-7. Edge agent publishes terminal status (`printed` or `failed`) on `printers/{id}/status`.
-8. Backend consumes status and applies state transition.
-
-## Trust Boundaries
-
-1. User device to backend API boundary (OIDC tokens required).
-2. Backend to broker boundary (TLS + broker auth/ACL).
-3. Backend to object storage boundary (scoped credentials).
-4. Broker to edge boundary (device identity + topic ACL).
-5. Edge local host boundary (printer access via local CUPS).
-
-## Core Collections
-
-1. `print_jobs`: canonical job state and routing metadata.
-2. `job_events`: append-only lifecycle and audit-aligned events.
-3. `printers`: edge node identity, status, capability metadata.
-4. `templates`: template versions and rendering configuration.
-
-## Reliability Strategy
-
-1. Durable edge spool for offline/restart recovery.
-2. Idempotency keys on job submission.
-3. Deterministic state machine with guarded transitions.
-4. QoS 1 message delivery with duplicate-safe consumers.
-5. Trace IDs propagated across HTTP and MQTT.
+The core assigns each job to the printer associated with its submission
+credential. It stores the PDF and job state transactionally and publishes only
+the current job ID to MQTT. The agent pulls the PDF when available. Agent
+claims and terminal reports use authenticated HTTPS. SQLite is the source
+of truth after restart or broker interruption.

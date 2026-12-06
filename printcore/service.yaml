@@ -23,27 +23,46 @@ spec:
         app: label-core
     spec:
       automountServiceAccountToken: false
-      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: core
-          image: python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
-          command: [python, -B, -u, /app/server.py]
+          image: ghcr.io/officialdavidtaylor/label-everything-core:main
+          imagePullPolicy: Always
           env:
             - {name: LABEL_DATABASE, value: /data/jobs.sqlite}
             - {name: LABEL_CREDENTIALS, value: /credentials/printers.json}
+            - {name: LABEL_PWA_UPSTREAM, value: "http://127.0.0.1:8081"}
             - {name: TZ, value: UTC}
           ports: [{name: http, containerPort: 8080}]
           readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {cpu: 500m, memory: 128Mi}}
+          resources: {requests: {cpu: 20m, memory: 48Mi}, limits: {cpu: 500m, memory: 192Mi}}
           volumeMounts:
-            - {name: code, mountPath: /app, readOnly: true}
             - {name: data, mountPath: /data}
             - {name: credentials, mountPath: /credentials, readOnly: true}
+        - name: pwa
+          image: ghcr.io/officialdavidtaylor/label-everything-pwa:main
+          imagePullPolicy: Always
+          ports: [{name: pwa, containerPort: 8081}]
+          readinessProbe: {httpGet: {path: /app/, port: pwa}, periodSeconds: 10}
+          securityContext:
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
+          volumeMounts:
+            - {name: pwa-temp, mountPath: /tmp}
       volumes:
-        - {name: code, configMap: {name: label-core-source}}
         - {name: data, persistentVolumeClaim: {claimName: label-core-data}}
         - {name: credentials, secret: {secretName: label-core-credentials}}
+        - {name: pwa-temp, emptyDir: {}}
 ---
 apiVersion: v1
 kind: Service

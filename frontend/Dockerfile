@@ -1,12 +1,15 @@
-FROM node:22-bookworm-slim
-
+FROM node:22-bookworm-slim AS build
 WORKDIR /app
-
 COPY package.json package-lock.json ./
-RUN npm ci
+COPY frontend/package.json frontend/package.json
+RUN npm ci --no-audit --no-fund
+COPY contracts/print.ts contracts/print.ts
+COPY frontend frontend
+RUN npm run build
 
-COPY . .
-
-EXPOSE 3000
-
-CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "3000"]
+FROM nginx:1.28-alpine
+COPY frontend/nginx.conf /etc/nginx/nginx.conf
+COPY --from=build /app/frontend/dist/ /srv/labels/app/
+USER 101:101
+EXPOSE 8081
+ENTRYPOINT ["nginx", "-g", "daemon off;"]

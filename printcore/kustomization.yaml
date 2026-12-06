@@ -3,4 +3,4 @@ kind: Kustomization
 resources: [service.yaml]
 configMapGenerator:
   - name: label-core-source
-    files: [server.py, leftovers.py]
+    files: [server.py, leftovers.py, notifications.py]

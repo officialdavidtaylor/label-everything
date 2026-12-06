@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Label Everything print core
-  version: 1.0.0
+  version: 1.1.0
   description: One scoped credential selects one printer and either the submitter or agent role.
 security: [{bearer: []}]
 paths:
@@ -47,8 +47,17 @@ paths:
         '404': {description: Unknown job for this printer}
   /v1/agent/claim:
     post:
-      description: Return the active job for this agent or atomically claim the next queued job.
-      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Agent'}}}}
+      description: Atomically claim the queue head or resume its active claim. MQTT agents supply the notified job ID.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/Agent'}
+                - type: object
+                  properties:
+                    job_id: {type: string, pattern: '^[a-f0-9]{32}$'}
       responses:
         '200':
           description: Assigned job
@@ -61,7 +70,7 @@ paths:
                   id: {type: string}
                   copies: {type: integer}
                   pdf: {type: string, format: byte}
-        '204': {description: Queue is empty}
+        '204': {description: Queue is empty or the notified job is no longer its head}
         '409': {description: Another agent instance owns the current job}
   /v1/agent/jobs/{id}/outcome:
     parameters: [{$ref: '#/components/parameters/ID'}]
@@ -80,6 +89,8 @@ paths:
                     state: {type: string, enum: [printed, failed, uncertain]}
                     cups_id: {type: string, maxLength: 120}
                     detail: {type: string, maxLength: 240}
+                    completed_copies: {type: integer, minimum: 0, maximum: 20}
+                    cups_ids: {type: array, maxItems: 20, items: {type: string, maxLength: 120}}
       responses:
         '200': {$ref: '#/components/responses/Job'}
         '409': {description: Conflicting claim or outcome}
@@ -111,3 +122,5 @@ components:
         created: {type: string, format: date-time}
         cups_id: {type: string, nullable: true}
         detail: {type: string, nullable: true}
+        completed_copies: {type: integer, nullable: true, minimum: 0, maximum: 20}
+        cups_ids: {type: array, nullable: true, maxItems: 20, items: {type: string, maxLength: 120}}

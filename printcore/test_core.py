@@ -50,6 +50,26 @@ class CoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             render({"labelText": "Example", "quantity": 21})
 
+    def test_retained_head_and_partial_outcome(self):
+        first = self.q.submit("a", "1", "first", b"%PDF-test", 3)["id"]
+        second = self.q.submit("a", "2", "second", b"%PDF-test", 1)["id"]
+        other = self.q.submit("b", "1", "other", b"%PDF-test", 1)["id"]
+        self.assertEqual(Queue(self.db).ready_jobs(), {"a": first, "b": other})
+        self.assertIsNone(self.q.claim("a", "agent", second))
+        self.assertEqual(self.q.claim("a", "agent", first)["copies"], 3)
+        self.assertEqual(self.q.ready_jobs()["a"], first)
+        with self.assertRaisesRegex(Exception, "copy count"):
+            self.q.finish("a", "agent", first, "printed", "dymo-2", "", 1, ["dymo-1", "dymo-2"])
+        args = ("a", "agent", first, "uncertain", "dymo-2", "copy 2 unconfirmed", 1, ["dymo-1", "dymo-2"])
+        outcome = self.q.finish(*args)
+        self.assertEqual(outcome, self.q.finish(*args))
+        self.assertEqual(outcome["completed_copies"], 1)
+        self.assertEqual(outcome["cups_ids"], ["dymo-1", "dymo-2"])
+        self.assertEqual(self.q.ready_jobs()["a"], second)
+        self.assertIsNone(self.q.claim("a", "agent", first))
+        self.assertIsNone(self.q.claim("a", "agent", other))
+        self.assertEqual(self.q.claim("a", "agent", second)["id"], second)
+
     def test_http_preparers_and_printer_scope(self):
         http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         http.queue = self.q

@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -30,8 +31,9 @@ def check(ok, status, message):
 
 
 class Queue:
-    def __init__(self, path):
+    def __init__(self, path, on_change=lambda: None):
         self.path = path
+        self.on_change = on_change
         with self.connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
@@ -45,6 +47,11 @@ class Queue:
                 CREATE INDEX IF NOT EXISTS queue_order ON jobs(printer,state,created);
                 CREATE UNIQUE INDEX IF NOT EXISTS one_inflight ON jobs(printer) WHERE state='claimed';
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+            if "completed_copies" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN completed_copies INTEGER")
+            if "cups_ids" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN cups_ids TEXT")
 
     @contextlib.contextmanager
     def connection(self):
@@ -55,7 +62,10 @@ class Queue:
 
     @staticmethod
     def status(row):
-        return {key: row[key] for key in ("id", "printer", "state", "copies", "created", "cups_id", "detail")}
+        result = {key: row[key] for key in ("id", "printer", "state", "copies", "created", "cups_id", "detail",
+                                           "completed_copies")}
+        result["cups_ids"] = json.loads(row["cups_ids"]) if row["cups_ids"] is not None else None
+        return result
 
     def submit(self, printer, key, fingerprint, pdf, copies):
         with self.connection() as db:
@@ -67,7 +77,9 @@ class Queue:
             job = uuid.uuid4().hex
             db.execute("INSERT INTO jobs(id,printer,request_key,fingerprint,pdf,copies) VALUES(?,?,?,?,?,?)",
                        (job, printer, key, fingerprint, pdf, copies))
-            return self.status(db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone())
+            result = self.status(db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone())
+        self.on_change()
+        return result
 
     def get(self, printer, job):
         with self.connection() as db:
@@ -75,34 +87,53 @@ class Queue:
             check(row, 404, "Job not found")
             return self.status(row)
 
-    def claim(self, printer, agent):
+    def ready_jobs(self):
+        with self.connection() as db:
+            return dict(db.execute("""
+                SELECT printer, id FROM (
+                    SELECT printer, id, ROW_NUMBER() OVER (PARTITION BY printer ORDER BY state,created,rowid) AS rank
+                    FROM jobs WHERE state IN ('claimed','queued')
+                ) WHERE rank=1
+            """).fetchall())
+
+    def claim(self, printer, agent, expected_job=None):
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM jobs WHERE printer=? AND state='claimed'", (printer,)).fetchone()
             if row:
+                if expected_job is not None and row["id"] != expected_job:
+                    return None
                 check(row["agent"] == agent, 409, "Another agent owns the active job")
             else:
                 row = db.execute("SELECT * FROM jobs WHERE printer=? AND state='queued' ORDER BY created,rowid LIMIT 1",
                                  (printer,)).fetchone()
-                if not row:
+                if not row or (expected_job is not None and row["id"] != expected_job):
                     return None
                 db.execute("UPDATE jobs SET state='claimed',agent=? WHERE id=?", (agent, row["id"]))
             return {"id": row["id"], "copies": row["copies"], "pdf": base64.b64encode(row["pdf"]).decode()}
 
-    def finish(self, printer, agent, job, state, cups_id, detail):
+    def finish(self, printer, agent, job, state, cups_id, detail, completed_copies=None, cups_ids=None):
+        encoded_ids = json.dumps(cups_ids) if cups_ids is not None else None
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM jobs WHERE printer=? AND id=?", (printer, job)).fetchone()
             check(row, 404, "Job not found")
             check(row["agent"] == agent, 409, "Job belongs to a different agent")
+            if completed_copies is not None:
+                check(completed_copies <= row["copies"] and len(cups_ids) <= row["copies"] and
+                      (state != "printed" or completed_copies == row["copies"]),
+                      400, "Outcome copy count does not match the job")
             if row["state"] in TERMINAL:
-                check((row["state"], row["cups_id"], row["detail"]) == (state, cups_id, detail),
+                check((row["state"], row["cups_id"], row["detail"], row["completed_copies"], row["cups_ids"]) ==
+                      (state, cups_id, detail, completed_copies, encoded_ids),
                       409, "Job already has a different outcome")
             else:
                 check(row["state"] == "claimed", 409, "Job has not been claimed")
-                db.execute("UPDATE jobs SET state=?,cups_id=?,detail=?,pdf=NULL WHERE id=?",
-                           (state, cups_id, detail, job))
-            return self.status(db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone())
+                db.execute("UPDATE jobs SET state=?,cups_id=?,detail=?,completed_copies=?,cups_ids=?,pdf=NULL WHERE id=?",
+                           (state, cups_id, detail, completed_copies, encoded_ids, job))
+            result = self.status(db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone())
+        self.on_change()
+        return result
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -181,13 +212,22 @@ class Handler(BaseHTTPRequestHandler):
         agent = body.get("agent")
         check(isinstance(agent, str) and re.fullmatch(r"[a-f0-9]{32}", agent), 400, "Invalid agent identity")
         if not match:
-            job = queue.claim(printer, agent)
+            expected = body.get("job_id")
+            check(expected is None or isinstance(expected, str) and re.fullmatch(JOB, expected), 400, "Invalid job ID")
+            job = queue.claim(printer, agent, expected)
             return self.reply(200 if job else 204, job)
         state, cups_id, detail = (body.get(key) for key in ("state", "cups_id", "detail"))
         check(isinstance(state, str) and state in TERMINAL and isinstance(detail, str) and len(detail) <= 240
               and isinstance(cups_id, str) and len(cups_id) <= 120, 400, "Invalid outcome")
         check(state != "printed" or cups_id, 400, "Printed jobs require a spool ID")
-        return self.reply(200, queue.finish(printer, agent, match[1], state, cups_id, detail))
+        completed, receipts = body.get("completed_copies"), body.get("cups_ids")
+        if completed is not None or receipts is not None:
+            check(type(completed) is int and completed >= 0 and isinstance(receipts, list)
+                  and completed <= len(receipts) <= 20
+                  and all(isinstance(receipt, str) and 0 < len(receipt) <= 120 for receipt in receipts)
+                  and (receipts[-1] if receipts else "") == cups_id,
+                  400, "Invalid copy counts or spool IDs")
+        return self.reply(200, queue.finish(printer, agent, match[1], state, cups_id, detail, completed, receipts))
 
     def handle_request(self):
         try:
@@ -219,7 +259,12 @@ def main():
         seen.add(item["sha256"])
     server = ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler)
     server.credentials = credentials
-    server.queue = Queue(os.environ["LABEL_DATABASE"])
+    changed = threading.Event()
+    server.queue = Queue(os.environ["LABEL_DATABASE"], changed.set)
+    if os.getenv("LABEL_MQTT_HOST"):
+        from notifications import JobNotifications
+        printers = {item["printer"] for item in credentials}
+        JobNotifications(server.queue, printers, changed).start()
     server.serve_forever()
 
 

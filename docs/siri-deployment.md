@@ -1,6 +1,6 @@
 # Siri printing
 
-Use the central service’s private HTTPS origin in place of `https://labels.example.test`. The kitchen CM4 makes outbound HTTPS requests, submits each assigned PDF to its local CUPS queue, and reports the CUPS job ID and outcome. Print jobs survive an offline Pi and server restarts. The existing port-4000 Shortcut can keep operating during cutover.
+Use the central service’s private HTTPS origin in place of `https://labels.example.test`. The kitchen CM4 subscribes to its own job-ready topic. The notification contains a job ID. One authenticated HTTPS request claims that job and returns its PDF and copy count. The agent reports the result after CUPS completes. Print jobs survive an offline Pi and server restarts.
 
 ## Connect a Shortcut
 
@@ -10,7 +10,7 @@ Use **Get Contents of URL** with `POST https://labels.example.test/api/v1/print-
 {"labelText":"Chicken soup","quantity":1,"dateDescriptor":"made:"}
 ```
 
-A successful request returns HTTP 202 with a job ID and its current state. A Shortcut can say “Label queued” immediately or fetch `GET /v1/jobs/{id}` with the same credential. Supply an `Idempotency-Key` for callers that retry automatically and keep that key until the submission is acknowledged. Requests without a key create a new label each time. `printed` records CUPS reporting completion. A roll inspection can verify the output itself.
+A successful request returns HTTP 202 with a job ID and its current state. A Shortcut can say “Label queued” immediately or fetch `GET /v1/jobs/{id}` with the same credential. Use a stable `Idempotency-Key` when retrying a request. The status includes the confirmed copy count and CUPS job IDs. `printed` means CUPS confirmed output for every requested copy. A roll inspection can verify the physical output.
 
 ## Connect a different preparer
 
@@ -18,7 +18,9 @@ Render a PDF sized for the assigned printer and POST it as `application/pdf` to 
 
 ## Deploy the core
 
-The Flux application source pins a commit from this repository and builds the `printcore/` Kustomization. Kustomize generates a versioned ConfigMap from the two Python modules. The pod uses a digest-pinned official Python runtime, one replica, and a persistent SQLite volume. The site repository owns the namespace, ingress, TLS, LAN DNS, time zone, and Flux registration. Run `kubectl kustomize printcore` to inspect the release.
+The Flux application source pins a commit from this repository and builds the `printcore/` Kustomization. The pod uses a digest-pinned Python runtime and a persistent SQLite volume. The site repository supplies the namespace, ingress, TLS, LAN DNS, time zone, and Flux registration. Run `kubectl kustomize printcore` to inspect the release.
+
+For MQTT, put the dependency from `printcore/requirements.txt` on the runtime Python path. The site deployment can mount the hash-verified wheel and add its full path to `PYTHONPATH`. The Dockerfile installs the same dependency when building a standalone image. Set `LABEL_MQTT_HOST`, `LABEL_MQTT_PORT` (default 1883), `LABEL_MQTT_USER`, and `LABEL_MQTT_PASSWORD_FILE`. Use a cluster-private connection restricted to the broker. Grant the publisher write access to `label-everything/v1/printers/+/ready`. The broker delivers the retained head when a printer subscribes. The core rebuilds retained hints from SQLite on reconnect. [MQTT contract](../contracts/asyncapi.yaml)
 
 The `label-core-credentials` Secret contains `printers.json`, a list of objects with `printer`, `role` (`submit` or `agent`) and the lowercase SHA-256 digest of a random bearer token. Give the original token only to its caller. Apply the secret through the site’s secret-management workflow. Roll the deployment after changing credentials. The queue stores PDFs until it records a terminal outcome. Preserve the SQLite volume and use SQLite’s online backup API for a consistent backup. Restore with the deployment stopped. Restoring an older queue requires reconciliation with agent journals and CUPS history before resuming printing.
 
@@ -31,9 +33,15 @@ LABEL_SERVER=https://labels.example.test
 LABEL_AGENT_TOKEN_FILE=/etc/label-agent/token
 CUPS_PRINTER_NAME=dymo
 CUPS_MEDIA=w72h154
+LABEL_PRINTER_ID=kitchen-dymo
+LABEL_MQTT_URL=ssl://mqtt.example.test:443
+LABEL_MQTT_USER=label-kitchen-dymo
+LABEL_MQTT_PASSWORD_FILE=/etc/label-agent/mqtt-password
 ```
 
-Run `systemctl daemon-reload` and `systemctl enable --now label-agent`. Verify `journalctl -u label-agent` and the job status endpoint. The media setting applies to this agent’s jobs. The service manager creates `/var/lib/label-agent` for its identity and delivery journal. Preserve this directory across upgrades. If a submission was interrupted before its CUPS ID was saved, the agent reports `uncertain`. Inspect the CUPS title `label-<job ID>` before manually issuing another label.
+Store the MQTT password in a root-owned, mode-0640 file readable by the agent group. Give each agent read access to its own `label-everything/v1/printers/<printer ID>/ready` topic. Run `systemctl daemon-reload` and `systemctl enable --now label-agent`. Verify the subscription in `journalctl -u label-agent` and the job status endpoint.
+
+The agent submits each copy as a separate one-copy CUPS job. It checkpoints the document and copy progress under `/var/lib/label-agent`, so it can resume between copies. Preserve that directory across upgrades. If a submission was interrupted before its CUPS ID was saved or CUPS can't confirm output, the agent reports `uncertain` with the confirmed count so far. Inspect the CUPS title `label-<job ID>-copy-<number>` before manually issuing another copy.
 
 For rollback, stop the pull agent, keep its state and the server volume, and point the kitchen Shortcut at the legacy service. Queued jobs resume when their original agent reconnects.
 

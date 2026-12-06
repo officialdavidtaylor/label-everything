@@ -1,7 +1,7 @@
 asyncapi: 2.6.0
 info:
   title: Leftover Label Printer MQTT Contract
-  version: 0.3.0
+  version: 0.4.0
   description: |
     Contract for backend command dispatch and edge status events.
 defaultContentType: application/json
@@ -23,8 +23,34 @@ servers:
     url: mqtt.example.com:8883
     protocol: mqtt
     description: EMQX broker over TLS
+  printCore:
+    url: mqtt.example.com:443
+    protocol: mqtts
+    description: Shared broker for retained print-core notifications
 channels:
+  label-everything/v1/printers/{id}/ready:
+    servers: [printCore]
+    description: >-
+      Retained hint for the current queue head. On receipt, the agent claims that job over HTTPS.
+      Duplicate or stale hints can occur. The publisher clears an empty queue with a zero-length retained payload.
+    parameters:
+      id:
+        description: Printer associated with the subscriber's credential.
+        schema: {type: string, pattern: '^[a-zA-Z0-9_-]{1,64}$'}
+    publish:
+      operationId: publishPrintJobReady
+      bindings:
+        mqtt: {qos: 1, retain: true}
+      message:
+        name: PrintJobReady
+        payload:
+          type: object
+          additionalProperties: false
+          required: [jobId]
+          properties:
+            jobId: {type: string, pattern: '^[a-f0-9]{32}$'}
   printers/{id}/jobs:
+    servers: [production]
     description: Backend command topic for dispatching print jobs to one printer.
     parameters:
       id:
@@ -41,6 +67,7 @@ channels:
       message:
         $ref: '#/components/messages/PrintJobCommand'
   printers/{id}/status:
+    servers: [production]
     description: Agent status topic for job outcomes and heartbeat messages.
     parameters:
       id:

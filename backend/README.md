@@ -26,7 +26,7 @@ Data contracts:
 Template renderer contract (`label-default@v1`):
 
 1. PDF page size is 1" x 2.125" (`153 x 72` points) for Dymo LabelWriter 450 compatibility.
-2. Template payload fields are `itemName` and `datePrepared` (`YYYY-MM-DD`).
+2. The `label-default@v1` payload requires `itemName` and accepts an optional `datePrepared` (`YYYY-MM-DD`). The renderer uses the current day in the service time zone when the date is omitted.
 3. Quantity is print dispatch metadata and is not rendered on the label PDF.
 
 Interface contracts:

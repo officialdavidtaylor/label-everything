@@ -4,8 +4,8 @@ import textwrap
 
 
 def render(payload, today=None):
-    if not isinstance(payload, dict) or set(payload) - {"labelText", "dateDescriptor", "quantity"}:
-        raise ValueError("Expected labelText, quantity, and an optional dateDescriptor")
+    if not isinstance(payload, dict) or set(payload) - {"labelText", "dateDescriptor", "quantity", "date"}:
+        raise ValueError("Expected labelText with optional quantity, dateDescriptor, and date")
     title = payload.get("labelText")
     descriptor = payload.get("dateDescriptor", "made:")
     copies = payload.get("quantity", 1)
@@ -15,8 +15,19 @@ def render(payload, today=None):
         raise ValueError("Use at most 20 characters for the date descriptor")
     if type(copies) is not int or not 1 <= copies <= 20:
         raise ValueError("Choose between 1 and 20 copies")
+
+    if "date" in payload:
+        label_date = payload["date"]
+        try:
+            if not isinstance(label_date, str) or datetime.date.fromisoformat(label_date).isoformat() != label_date:
+                raise ValueError
+        except ValueError as exc:
+            raise ValueError("Use a date in YYYY-MM-DD format") from exc
+    else:
+        label_date = (today or datetime.date.today()).isoformat()
+
     title = " ".join(title.split())
-    caption = f"{descriptor.strip() or 'made:'} {(today or datetime.date.today()).isoformat()}"
+    caption = f"{descriptor.strip() or 'made:'} {label_date}"
     # Courier's fixed 600-unit advance makes the fit calculation exact.
     for size in (14, 12, 10):
         lines = textwrap.wrap(title, width=int(139 / (0.6 * size)))

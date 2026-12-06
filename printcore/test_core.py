@@ -79,8 +79,8 @@ class CoreTests(unittest.TestCase):
         thread.start()
         self.addCleanup(http.server_close)
         self.addCleanup(http.shutdown)
-        def req(path, token, data=None, mime="application/json"):
-            headers = {"Authorization": "Bearer " + token, "Content-Type": mime, "Idempotency-Key": "test-key"}
+        def req(path, token, data=None, mime="application/json", key="test-key"):
+            headers = {"Authorization": "Bearer " + token, "Content-Type": mime, "Idempotency-Key": key}
             request = urllib.request.Request(f"http://127.0.0.1:{http.server_port}" + path, data=data, headers=headers)
             try:
                 with urllib.request.urlopen(request) as response:
@@ -93,6 +93,21 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(req("/v1/agent/claim", "s", b"{}")[0], 403)
         self.assertEqual(req("/v1/agent/claim", "p", json.dumps({"agent":"a"*32}).encode())[1]["id"], job["id"])
         self.assertEqual(req("/v1/documents", "f", render({"labelText":"Nutrition"})[0], "application/pdf")[0], 202)
+
+        label_path = "/api/v1/print-leftover-label"
+        dated_label = b'{"labelText":"Soup","date":"2024-02-29"}'
+        status, dated_job = req(label_path, "s", dated_label, key="dated-label")
+        self.assertEqual(status, 202)
+        self.assertEqual(req(label_path, "s", dated_label, key="dated-label"), (202, dated_job))
+        self.assertEqual(req(label_path, "s", b'{"labelText":"Soup","date":"2024-02-28"}', key="dated-label")[0], 409)
+        with self.q.connection() as db:
+            pdf = db.execute("SELECT pdf FROM jobs WHERE id=?", (dated_job["id"],)).fetchone()["pdf"]
+        self.assertIn(b"made: 2024-02-29".hex().encode(), pdf)
+
+        for date in (None, 20240229, "20230228", "2023-W05-3", "2026-02-29", "2026-12-06T00:00:00Z"):
+            with self.subTest(date=date):
+                invalid_label = json.dumps({"labelText": "Soup", "date": date}).encode()
+                self.assertEqual(req(label_path, "s", invalid_label, key="invalid-date")[0], 400)
 
 
 if __name__ == "__main__":

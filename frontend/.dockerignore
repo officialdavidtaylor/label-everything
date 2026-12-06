@@ -1,7 +1,0 @@
-node_modules
-build
-coverage
-.react-router
-test-results
-playwright-report
-.env

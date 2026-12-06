@@ -1,28 +1,10 @@
-# OpenAPI Versioning Policy
+# HTTP contract versioning
 
-This document defines how HTTP contract changes are managed for `contracts/openapi.yaml`.
+[OpenAPI](../contracts/openapi.yaml) describes the active print core API.
+The previous core contract continues here, including the Shortcut endpoint,
+PDF submissions and the pull agent's claim and outcome routes. The retired
+OIDC/MQTT backend contract remains in Git history.
 
-## Source Of Truth
-
-1. `contracts/openapi.yaml` is the canonical HTTP contract for MVP endpoints:
-   - `POST /v1/print-jobs`
-   - `GET /v1/print-jobs/{jobId}`
-2. Backend and frontend integration changes must be contract-first.
-3. Published operation IDs and schema names are treated as stable API identifiers.
-
-## Versioning Rules
-
-1. Contract versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
-2. Non-breaking additive changes use `MINOR` or `PATCH`.
-3. Breaking changes require a `MAJOR` version bump.
-
-## Breaking Change Process
-
-1. Every breaking change must include a deprecation window of at least 90 days.
-2. The PR introducing a breaking change must include migration guidance for integrators.
-3. Deprecation timelines and migration notes must be captured in PR/release notes.
-
-## Coordination Expectations
-
-1. API providers and consumers must validate against the same `contracts/openapi.yaml` revision in CI.
-2. Contract-test failures are release blockers for affected services.
+Use semantic versioning for HTTP changes. Preserve compatible clients for additive
+changes. For a breaking change, bump the major version, document the migration
+and provide a deprecation window of at least 90 days.

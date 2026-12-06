@@ -1,291 +1,132 @@
 openapi: 3.0.3
-x-siri-print-core-contract: ./print-core.openapi.yaml
 info:
-  title: Leftover Label Printer API
-  version: 0.2.0
-  description: |
-    Initial contract for print job submission and job status retrieval.
-    Versioning policy uses semantic versioning (semver).
-    Breaking changes require a major version bump and a documented deprecation window with migration guidance.
-    Authorization decisions are derived from JWT `roles` claim values.
-x-versioning-policy:
-  scheme: semver
-  breakingChange:
-    requiresMajorVersionBump: true
-    minimumDeprecationWindowDays: 90
-    migrationGuideRequired: true
-    owner: api-team
-servers:
-  - url: https://api.example.com
-security:
-  - bearerAuth: []
+  title: Label Everything print core
+  version: 1.2.0
+  description: One scoped credential selects one printer and either the submitter or agent role.
+security: [{bearer: []}]
 paths:
-  /v1/print-jobs:
+  /healthz:
+    get:
+      security: []
+      responses:
+        '200': {description: Queue database is readable}
+  /api/v1/print-leftover-label:
     post:
-      operationId: createPrintJob
-      summary: Submit a print job
-      tags: [PrintJobs]
+      description: Accept a kitchen label. Reuse the same key when retrying the same request.
+      parameters: [{$ref: '#/components/parameters/OptionalKey'}]
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PrintJobCreateRequest'
-            examples:
-              minimal:
-                summary: Minimal payload
-                value:
-                  idempotencyKey: idem-001
-                  printerId: printer-1
-                  templateId: template-1
-                  payload:
-                    itemName: Chicken soup
-              withTemplateVersion:
-                summary: Template version override
-                value:
-                  idempotencyKey: idem-002
-                  printerId: printer-1
-                  templateId: template-1
-                  templateVersion: v2
-                  payload:
-                    itemName: Chili
+              type: object
+              additionalProperties: false
+              required: [labelText]
+              properties:
+                labelText: {type: string, minLength: 1, maxLength: 80}
+                quantity: {type: integer, minimum: 1, maximum: 20, default: 1}
+                dateDescriptor: {type: string, maxLength: 20, default: 'made:'}
+                date:
+                  type: string
+                  format: date
+                  description: Label date in YYYY-MM-DD. If omitted, uses the current day in the service's configured time zone.
+                  example: '2026-12-06'
       responses:
-        '202':
-          description: Job accepted
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PrintJobAcceptedResponse'
-              examples:
-                accepted:
-                  value:
-                    jobId: job-123
-                    state: pending
-                    acceptedAt: 2026-02-20T20:00:00.000Z
-                    traceId: trace-123
-        '400':
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              examples:
-                validationError:
-                  value:
-                    code: validation_error
-                    message: Validation error
-                    traceId: trace-123
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              examples:
-                unauthorized:
-                  value:
-                    code: unauthorized
-                    message: Unauthorized
-                    traceId: trace-123
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              examples:
-                forbidden:
-                  value:
-                    code: forbidden
-                    message: Forbidden
-                    traceId: trace-123
-  /v1/print-jobs/{jobId}:
-    get:
-      operationId: getPrintJob
-      summary: Get print job state and timeline
-      tags: [PrintJobs]
+        '202': {$ref: '#/components/responses/Job'}
+        '400': {description: Invalid label request}
+        '409': {description: Key already used for different content}
+  /v1/documents:
+    post:
+      description: Submit one prepared PDF, up to 1 MiB, using the media loaded in the assigned printer.
       parameters:
-        - name: jobId
-          in: path
-          required: true
-          schema:
-            type: string
-            minLength: 1
+        - {in: header, name: Idempotency-Key, required: true, schema: {$ref: '#/components/schemas/Key'}}
+        - {in: header, name: X-Copies, schema: {type: integer, minimum: 1, maximum: 20, default: 1}}
+      requestBody: {required: true, content: {application/pdf: {schema: {type: string, format: binary}}}}
+      responses:
+        '202': {$ref: '#/components/responses/Job'}
+        '409': {description: Key already used for different content}
+  /v1/jobs/{id}:
+    parameters: [{$ref: '#/components/parameters/ID'}]
+    get:
+      responses:
+        '200': {$ref: '#/components/responses/Job'}
+        '404': {description: Unknown job for this printer}
+  /v1/agent/claim:
+    post:
+      description: Atomically claim the queue head or resume its active claim. MQTT agents supply the notified job ID.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/Agent'}
+                - type: object
+                  properties:
+                    job_id: {type: string, pattern: '^[a-f0-9]{32}$'}
       responses:
         '200':
-          description: Job found
+          description: Assigned job
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PrintJobStatusResponse'
-              examples:
-                jobStatus:
-                  value:
-                    jobId: job-123
-                    state: processing
-                    printerId: printer-1
-                    templateId: template-1
-                    templateVersion: v2
-                    events:
-                      - eventId: event-1
-                        jobId: job-123
-                        type: pending
-                        source: backend
-                        occurredAt: 2026-02-20T20:00:00.000Z
-                        traceId: trace-123
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: Job not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+                type: object
+                required: [id, copies, pdf]
+                properties:
+                  id: {type: string}
+                  copies: {type: integer}
+                  pdf: {type: string, format: byte}
+        '204': {description: Queue is empty or the notified job is no longer its head}
+        '409': {description: Another agent instance owns the current job}
+  /v1/agent/jobs/{id}/outcome:
+    parameters: [{$ref: '#/components/parameters/ID'}]
+    post:
+      description: Record a CUPS terminal outcome. Identical retries return the stored outcome.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/Agent'}
+                - type: object
+                  required: [state, cups_id, detail]
+                  properties:
+                    state: {type: string, enum: [printed, failed, uncertain]}
+                    cups_id: {type: string, maxLength: 120}
+                    detail: {type: string, maxLength: 240}
+                    completed_copies: {type: integer, minimum: 0, maximum: 20}
+                    cups_ids: {type: array, maxItems: 20, items: {type: string, maxLength: 120}}
+      responses:
+        '200': {$ref: '#/components/responses/Job'}
+        '409': {description: Conflicting claim or outcome}
 components:
   securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: |
-        OIDC access token signed by configured issuer.
-        Tokens must include a `roles` claim (array of strings).
-        MVP roles: `user` and `sysadmin`.
+    bearer: {type: http, scheme: bearer}
+  parameters:
+    ID: {name: id, in: path, required: true, schema: {type: string, pattern: '^[a-f0-9]{32}$'}}
+    OptionalKey: {name: Idempotency-Key, in: header, schema: {$ref: '#/components/schemas/Key'}}
+  responses:
+    Job:
+      description: Persisted job status
+      content: {application/json: {schema: {$ref: '#/components/schemas/Job'}}}
   schemas:
-    PrintJobCreateRequest:
+    Key: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+    Agent:
       type: object
-      required:
-        - idempotencyKey
-        - printerId
-        - templateId
-        - payload
+      required: [agent]
       properties:
-        idempotencyKey:
-          type: string
-          minLength: 1
-        printerId:
-          type: string
-          minLength: 1
-        templateId:
-          type: string
-          minLength: 1
-        templateVersion:
-          type: string
-          minLength: 1
-        payload:
-          type: object
-          additionalProperties: true
-          description: |
-            Template-specific fields. For label-default@v1, datePrepared is optional and takes a
-            calendar date in YYYY-MM-DD. The renderer uses the current day in the service time zone when omitted.
-    PrintJobAcceptedResponse:
+        agent: {type: string, pattern: '^[a-f0-9]{32}$'}
+    Job:
       type: object
-      required:
-        - jobId
-        - state
-        - acceptedAt
+      required: [id, printer, state, copies, created, cups_id, detail]
       properties:
-        jobId:
-          type: string
-        state:
-          $ref: '#/components/schemas/PrintJobState'
-        acceptedAt:
-          type: string
-          format: date-time
-        traceId:
-          type: string
-    PrintJobStatusResponse:
-      type: object
-      required:
-        - jobId
-        - state
-        - printerId
-        - templateId
-        - events
-      properties:
-        jobId:
-          type: string
-        state:
-          $ref: '#/components/schemas/PrintJobState'
-        printerId:
-          type: string
-        templateId:
-          type: string
-        templateVersion:
-          type: string
-        events:
-          type: array
-          items:
-            $ref: '#/components/schemas/PrintJobEvent'
-    PrintJobEvent:
-      type: object
-      required:
-        - eventId
-        - jobId
-        - type
-        - source
-        - occurredAt
-      properties:
-        eventId:
-          type: string
-        jobId:
-          type: string
-        type:
-          type: string
-          enum:
-            - pending
-            - processing
-            - dispatched
-            - printed
-            - failed
-        source:
-          type: string
-          enum:
-            - backend
-            - agent
-        printerId:
-          type: string
-        occurredAt:
-          type: string
-          format: date-time
-        traceId:
-          type: string
-        errorCode:
-          type: string
-        errorMessage:
-          type: string
-    PrintJobState:
-      type: string
-      enum:
-        - pending
-        - processing
-        - dispatched
-        - printed
-        - failed
-    ErrorResponse:
-      type: object
-      required:
-        - code
-        - message
-      properties:
-        code:
-          type: string
-          enum:
-            - validation_error
-            - unauthorized
-            - forbidden
-            - not_found
-        message:
-          type: string
-        traceId:
-          type: string
+        id: {type: string}
+        printer: {type: string}
+        state: {type: string, enum: [queued, claimed, printed, failed, uncertain]}
+        copies: {type: integer}
+        created: {type: string, format: date-time}
+        cups_id: {type: string, nullable: true}
+        detail: {type: string, nullable: true}
+        completed_copies: {type: integer, nullable: true, minimum: 0, maximum: 20}
+        cups_ids: {type: array, nullable: true, maxItems: 20, items: {type: string, maxLength: 120}}

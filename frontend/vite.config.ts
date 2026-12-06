@@ -1,80 +1,39 @@
-import { reactRouter } from '@react-router/dev/vite';
-import { defineConfig, loadEnv, type ProxyOptions } from 'vite';
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+const target = process.env.LABEL_API_ORIGIN ?? 'http://127.0.0.1:8080';
+const proxy = { '/api/': target, '/v1/': target };
 
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), '');
-  const port = Number.parseInt(env.FRONTEND_PORT ?? '3000', 10);
-  const apiBaseUrl = (env.VITE_API_BASE_URL ?? '/api').trim() || '/api';
-  const proxyTarget = (env.FRONTEND_API_PROXY_TARGET ?? 'http://localhost:8080').trim();
-
-  const proxy: Record<string, string | ProxyOptions> = {};
-  if (apiBaseUrl.startsWith('/')) {
-    proxy[apiBaseUrl] = {
-      target: proxyTarget,
-      changeOrigin: true,
-      rewrite: (path) => path.replace(new RegExp(`^${escapeRegExp(apiBaseUrl)}`), ''),
-    };
-  }
-
-  return {
-    plugins: [
-      reactRouter(),
-      VitePWA({
-        registerType: 'autoUpdate',
-        includeAssets: ['favicon.svg'],
-        manifest: {
-          name: 'Leftover Label Printer',
-          short_name: 'Leftover Labels',
-          description: 'A phone-friendly print workflow for kitchen leftover labels.',
-          theme_color: '#f97316',
-          background_color: '#f6efe6',
-          display: 'standalone',
-          start_url: '/app/print/new',
-          scope: '/',
-          icons: [
-            {
-              src: '/icons/icon-192.svg',
-              sizes: '192x192',
-              type: 'image/svg+xml',
-              purpose: 'any',
-            },
-            {
-              src: '/icons/icon-512.svg',
-              sizes: '512x512',
-              type: 'image/svg+xml',
-              purpose: 'any',
-            },
-            {
-              src: '/icons/icon-maskable.svg',
-              sizes: '512x512',
-              type: 'image/svg+xml',
-              purpose: 'maskable',
-            },
-          ],
-        },
-        workbox: {
-          globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
-          navigateFallback: '/index.html',
-          runtimeCaching: [],
-        },
-      }),
-    ],
-    server: {
-      host: '0.0.0.0',
-      port,
-      proxy,
-    },
-    preview: {
-      host: '0.0.0.0',
-      port,
-    },
-    test: {
-      environment: 'jsdom',
-    },
-  };
+export default defineConfig({
+  base: '/app/',
+  plugins: [
+    react(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeManifestIcons: false,
+      manifest: {
+        id: '/app/',
+        name: 'Leftover Labels',
+        short_name: 'Labels',
+        theme_color: '#170c40',
+        background_color: '#f8f3e8',
+        display: 'standalone',
+        scope: '/app/',
+        start_url: '/app/',
+        icons: [
+          { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+        ],
+      },
+      workbox: {
+        navigateFallback: '/app/index.html',
+        navigateFallbackAllowlist: [/^\/app\/$/],
+        globPatterns: ['**/*.{js,css,html,png,svg}'],
+      },
+    }),
+  ],
+  build: { target: 'safari16.4' },
+  server: { proxy },
+  preview: { proxy },
 });

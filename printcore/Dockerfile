@@ -1,6 +1,10 @@
-FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
-COPY requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/requirements.txt
-COPY server.py leftovers.py notifications.py /app/
+FROM node:22-bookworm-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY frontend/package.json frontend/package.json
+RUN npm ci --workspaces=false --omit=dev --ignore-scripts --no-audit --no-fund
+COPY contracts/print.ts contracts/print.ts
+COPY printcore/src printcore/src
 USER 10001:10001
-ENTRYPOINT ["python", "-B", "-u", "/app/server.py"]
+EXPOSE 8080
+ENTRYPOINT ["node", "--experimental-strip-types", "printcore/src/main.ts"]
